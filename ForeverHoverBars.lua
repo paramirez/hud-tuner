@@ -1,6 +1,7 @@
 local addonName, addon = ...
 local L = addon.L
 local unitFrames = addon.UnitFrames
+local profileCodec = addon.ProfileCodec
 local addonTitle = "HUD Tuner"
 local technicalCyan = { 0, 0xB4 / 255, 0xD8 / 255, 1 }
 
@@ -288,28 +289,28 @@ local function CleanGroupName(name)
     if trimmed ~= "" then return trimmed end
 end
 
-local function InitializeGroups()
-    if type(db.groups) ~= "table" then db.groups = {} end
-    if type(db.barGroups) ~= "table" then db.barGroups = {} end
+local function InitializeGroups(settings)
+    if type(settings.groups) ~= "table" then settings.groups = {} end
+    if type(settings.barGroups) ~= "table" then settings.barGroups = {} end
 
-    for groupID, policy in pairs(db.groups) do
+    for groupID, policy in pairs(settings.groups) do
         if not IsValidGroupID(groupID) then
-            db.groups[groupID] = nil
+            settings.groups[groupID] = nil
         elseif not validGroupPolicies[policy] then
-            db.groups[groupID] = "hover"
+            settings.groups[groupID] = "hover"
         end
     end
 
-    if type(db.groupNames) ~= "table" then db.groupNames = {} end
-    for id, name in pairs(db.groupNames) do
-        db.groupNames[id] = db.groups[id] and CleanGroupName(name) or nil
+    if type(settings.groupNames) ~= "table" then settings.groupNames = {} end
+    for id, name in pairs(settings.groupNames) do
+        settings.groupNames[id] = settings.groups[id] and CleanGroupName(name) or nil
     end
 
     local validBars = {}
     for _, name in ipairs(names) do validBars[name] = true end
-    for name, groupID in pairs(db.barGroups) do
-        if not validBars[name] or not IsValidGroupID(groupID) or not db.groups[groupID] then
-            db.barGroups[name] = nil
+    for name, groupID in pairs(settings.barGroups) do
+        if not validBars[name] or not IsValidGroupID(groupID) or not settings.groups[groupID] then
+            settings.barGroups[name] = nil
         end
     end
 end
@@ -321,15 +322,20 @@ local function GroupPolicyText(policyKey)
     return L.ShowOnHover
 end
 local profileTables = { "groups", "groupNames", "barGroups" }
-local profileSettings = {
-    "enabled", "showMinimapButton", "minimapButtonAngle",
-    "hideNativePlayerFrame", "hideNativeTargetFrame",
-    "showMinimalPlayerFrame", "showMinimalTargetFrame",
-    "minimalPlayerX", "minimalPlayerY", "minimalTargetX", "minimalTargetY",
-    "hideBlizzardQuestTracker", "showPerformance", "showFPS", "showHome",
-    "showWorld", "performanceScale", "performanceX", "performanceY",
+local profileDefaults = {
+    enabled = true, showMinimapButton = true, minimapButtonAngle = 225,
+    hideNativePlayerFrame = false, hideNativeTargetFrame = false,
+    showMinimalPlayerFrame = false, showMinimalTargetFrame = false,
+    hideBlizzardQuestTracker = false, showPerformance = true,
+    showFPS = true, showHome = true, showWorld = true, performanceScale = 1,
 }
-for _, key in ipairs(unitFrames.profileSettings) do table.insert(profileSettings, key) end
+local profileSettings = {
+    minimalPlayerX = "number", minimalPlayerY = "number",
+    minimalTargetX = "number", minimalTargetY = "number",
+    performanceX = "number", performanceY = "number",
+}
+for key, value in pairs(profileDefaults) do profileSettings[key] = type(value) end
+for key, value in pairs(unitFrames.profileSettings) do profileSettings[key] = value end
 local profileKey
 
 local function CopyMap(source)
@@ -340,10 +346,30 @@ local function CopyMap(source)
     return result
 end
 
+local function ProfileValue(value, expectedType)
+    if type(value) ~= expectedType then return end
+    if expectedType == "number" and (value ~= value or math.abs(value) > 100000) then return end
+    if expectedType == "string" and (#value > 256 or value:find("[%c|]")) then return end
+    return value
+end
+
+local function NormalizeProfile(settings)
+    for key, expectedType in pairs(profileSettings) do
+        local value = ProfileValue(settings[key], expectedType)
+        if value == nil then value = profileDefaults[key] end
+        settings[key] = value
+    end
+    if settings.performanceScale < 0.75 or settings.performanceScale > 1.5 then
+        settings.performanceScale = profileDefaults.performanceScale
+    end
+    InitializeGroups(settings)
+    return settings
+end
+
 local function CopyProfile(source, destination)
-    for _, key in ipairs(profileSettings) do destination[key] = source[key] end
+    for key in pairs(profileSettings) do destination[key] = source[key] end
     for _, key in ipairs(profileTables) do destination[key] = CopyMap(source[key]) end
-    return destination
+    return NormalizeProfile(destination)
 end
 
 local function SaveCharacterProfile()
@@ -413,6 +439,7 @@ local function ApplyNativeUnitFrameOptions(_, appearanceChanged)
         else
             panel.unitFramePendingAction = nil
         end
+        panel.SizeUnitFramesHeader()
         if panel.RefreshUnitFrameStates then panel.RefreshUnitFrameStates() end
         if panel.RefreshUnitFramePreview then panel.RefreshUnitFramePreview() end
     end
@@ -461,13 +488,15 @@ end
 
 CreateOptions = function()
     local RefreshAll
-    local width = math.min(900, UIParent:GetWidth() - 32)
-    local height = math.min(490, UIParent:GetHeight() - 32)
+    local width = math.min(1120, UIParent:GetWidth() - 32)
+    local height = math.min(680, UIParent:GetHeight() - 32)
     local colors = {
         window = { 0x12 / 255, 0x15 / 255, 0x18 / 255, 0.93 },
         card = { 0x1E / 255, 0x23 / 255, 0x29 / 255, 0.94 },
         row = { 0x1E / 255, 0x23 / 255, 0x29 / 255, 1 },
         border = { 0.22, 0.26, 0.30, 1 },
+        dropdownBorder = { 0.39, 0.47, 0.53, 1 },
+        dropdownFill = { 0.09, 0.11, 0.13, 1 },
         accent = technicalCyan,
         text = { 0.91, 0.93, 0.97, 1 },
         muted = { 0.67, 0.72, 0.80, 1 },
@@ -510,7 +539,7 @@ CreateOptions = function()
         return texture
     end
 
-    local function AddHoverBorder(button)
+    local function AddHoverBorder(button, restingColor)
         local edges = {
             { "TOPLEFT", "TOPRIGHT", true },
             { "BOTTOMLEFT", "BOTTOMRIGHT", true },
@@ -518,20 +547,44 @@ CreateOptions = function()
             { "TOPRIGHT", "BOTTOMRIGHT", false },
         }
         for _, edge in ipairs(edges) do
-            local line = button:CreateTexture(nil, "HIGHLIGHT")
-            line:SetPoint(edge[1])
-            line:SetPoint(edge[2])
-            if edge[3] then line:SetHeight(1) else line:SetWidth(1) end
-            line:SetColorTexture(unpack(colors.accent))
+            local function DrawEdge(layer, color)
+                local line = button:CreateTexture(nil, layer)
+                line:SetPoint(edge[1])
+                line:SetPoint(edge[2])
+                if edge[3] then line:SetHeight(1) else line:SetWidth(1) end
+                line:SetColorTexture(unpack(color))
+            end
+            if restingColor then DrawEdge("BORDER", restingColor) end
+            DrawEdge("HIGHLIGHT", colors.accent)
         end
+    end
+
+    local function AddDropdownIndicator(button)
+        local separator = button:CreateTexture(nil, "BORDER")
+        separator:SetPoint("TOPRIGHT", -27, -5)
+        separator:SetPoint("BOTTOMRIGHT", -27, 5)
+        separator:SetWidth(1)
+        separator:SetColorTexture(unpack(colors.dropdownBorder))
+
+        for _, offset in ipairs({ -19, -9 }) do
+            local line = button:CreateLine(nil, "OVERLAY")
+            line:SetTexture("Interface\\Buttons\\WHITE8X8")
+            line:SetVertexColor(unpack(colors.text))
+            line:SetThickness(1.5)
+            line:SetStartPoint("RIGHT", button, offset, 2)
+            line:SetEndPoint("RIGHT", button, -14, -3)
+        end
+        button.label:SetPoint("BOTTOMRIGHT", -34, 0)
+        button.label:SetWordWrap(false)
     end
 
     local function AddButton(parent, text, kind, leftAligned)
         local button = CreateFrame("Button", nil, parent)
         local background = kind == "primary" and colors.selected
+            or kind == "dropdown" and colors.dropdownFill
             or (kind == "quiet" or kind == "danger") and colors.clear or colors.row
         button.bg = ColorTexture(button, "BACKGROUND", background)
-        AddHoverBorder(button)
+        AddHoverBorder(button, kind == "dropdown" and colors.dropdownBorder)
         button:SetPushedTexture(ColorTexture(button, "ARTWORK", { 0, 0, 0, 0.22 }))
         local label = button:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
         label:SetPoint("TOPLEFT", 10, 0)
@@ -541,6 +594,7 @@ CreateOptions = function()
         label:SetTextColor(unpack(kind == "primary" and colors.accent or colors.text))
         label:SetText(text)
         button.label = label
+        if kind == "dropdown" then AddDropdownIndicator(button) end
         if kind == "danger" then
             label:SetTextColor(unpack(colors.muted))
             button:SetScript("OnEnter", function() label:SetTextColor(unpack(colors.danger)) end)
@@ -961,7 +1015,27 @@ CreateOptions = function()
         info.func = callback
         UIDropDownMenu_AddButton(info)
     end
+    local function ScrollMenuToCurrent(menuFrame, selectedIndex)
+        local menuScroll = menuFrame and menuFrame.ScrollBox
+        if selectedIndex and menuScroll and menuScroll:IsShown() and menuScroll:HasDataProvider() then
+            menuScroll:ScrollToElementDataIndex(selectedIndex, ScrollBoxConstants.AlignCenter, 0, true)
+        end
+    end
+
+    local unitFramesHeader = CreateFrame("Frame", nil, body)
+    unitFramesHeader:SetPoint("TOPLEFT", navigation, "TOPRIGHT", 18, 0)
+    unitFramesHeader:SetPoint("RIGHT", body, "RIGHT", -22, 0)
+    unitFramesHeader:SetHeight(1)
+    unitFramesHeader:Hide()
+
     local function SetPage(pageID)
+        if pageID == "unitFrames" then
+            unitFramesHeader:Show()
+            scroll:SetPoint("TOPLEFT", unitFramesHeader, "BOTTOMLEFT", 0, -4)
+        else
+            unitFramesHeader:Hide()
+            scroll:SetPoint("TOPLEFT", navigation, "TOPRIGHT", 18, 0)
+        end
         for id, page in pairs(pages) do
             page:SetShown(id == pageID)
             SetSelected(navButtons[id], id == pageID)
@@ -1040,6 +1114,17 @@ CreateOptions = function()
     local refreshFrameProperties = {}
 
     local function BuildFrameSettings()
+        local resetDimensionsDialog = "HUDTUNER_RESET_UNIT_FRAME_DIMENSIONS"
+        StaticPopupDialogs[resetDimensionsDialog] = {
+            text = L.UnitFrameConfirmResetDimensions,
+            button1 = L.ConfirmReset,
+            button2 = CANCEL,
+            OnAccept = function(_, resetDimensions) resetDimensions() end,
+            timeout = 0,
+            whileDead = true,
+            hideOnEscape = true,
+        }
+
         local modes = { { "auto", L.UnitFrameColorAuto }, { "health", L.UnitFrameColorHealth },
             { "reaction", L.UnitFrameColorReaction }, { "fixed", L.UnitFrameColorFixed } }
         local dropdown = CreateFrame("Frame", nil, unitFramesPage, "UIDropDownMenuTemplate")
@@ -1062,11 +1147,6 @@ CreateOptions = function()
         end
 
         local function Menu(button, items, getValue, setValue)
-            local arrow = button:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-            arrow:SetPoint("RIGHT", -8, 0)
-            arrow:SetText("v")
-            arrow:SetTextColor(unpack(colors.muted))
-            button.label:SetPoint("BOTTOMRIGHT", -21, 0)
             local function Refresh()
                 local value = getValue()
                 for _, item in ipairs(items) do
@@ -1088,7 +1168,7 @@ CreateOptions = function()
             table.insert(refreshFrameProperties, Refresh)
         end
 
-        local function BuildHealthColor(section, unit, y)
+        local function BuildHealthColor(section, unit, y, availableWidth)
             local function Get(property) return unitFrames.GetOption(db, unit, property) end
             local function Set(property, value)
                 unitFrames.SetOption(db, unit, property, value)
@@ -1096,12 +1176,17 @@ CreateOptions = function()
             end
             Caption(section, L.UnitFrameHealthColor, 12, y)
             y = y + 32
-            local mode = AddButton(section, "", nil, true)
+            local mode = AddButton(section, "", "dropdown", true)
             mode:SetSize(144, 28)
             mode:SetPoint("TOPLEFT", 12, -y + 14)
             local fixed = AddButton(section, L.UnitFramePickColor, "quiet")
             fixed:SetSize(99, 28)
-            fixed:SetPoint("LEFT", mode, "RIGHT", 8, 0)
+            local inline = availableWidth >= 270
+            if inline then
+                fixed:SetPoint("LEFT", mode, "RIGHT", 8, 0)
+            else
+                fixed:SetPoint("TOPLEFT", mode, "BOTTOMLEFT", 0, -4)
+            end
             local chip = fixed:CreateTexture(nil, "ARTWORK")
             chip:SetSize(12, 12)
             chip:SetPoint("LEFT", 7, 0)
@@ -1137,11 +1222,10 @@ CreateOptions = function()
                 opening = false
             end)
 
-            return y + 24
+            return y + (inline and 24 or 56)
         end
 
-        local function BuildProperties(section, unit)
-            local y = AddRowLabel(section, 8, L.UnitFrameInformation)
+        local function BuildFrameOptions(section, unit, y)
             local check
             y, check = AddCheck(section, y, L.UnitFrameShowIdentity, function()
                 return unitFrames.GetOption(db, unit, "identity")
@@ -1159,7 +1243,7 @@ CreateOptions = function()
             castBar = { property = "casts", timer = true },
             swingBar = { property = "swings", timer = true },
         }
-        local function BuildBarOptions(pane, unit, key, y)
+        local function BuildBarOptions(pane, unit, key, y, availableWidth)
             local bar = barSettings[key]
             if not bar then return y end
 
@@ -1171,7 +1255,7 @@ CreateOptions = function()
                 ApplySetting(L.UnitFrameBarVisible)
             end)
             table.insert(refreshFrameProperties, check.Refresh)
-            if key == "health" then y = BuildHealthColor(pane, unit, y) end
+            if key == "health" then y = BuildHealthColor(pane, unit, y, availableWidth) end
             if key == "swingBar" then
                 local hint = Caption(pane, L.UnitFrameSwingDetails, 12, y)
                 hint:SetPoint("RIGHT", pane, "RIGHT", -12, 0)
@@ -1181,8 +1265,8 @@ CreateOptions = function()
             end
 
             Caption(pane, L.UnitFrameTextFormat, 12, y)
-            local selector = AddButton(pane, "", nil, true)
-            selector:SetSize(185, 28)
+            local selector = AddButton(pane, "", "dropdown", true)
+            selector:SetSize(math.min(225, math.max(120, availableWidth - 24)), 28)
             selector:SetPoint("TOPLEFT", 12, -y - 18)
             Menu(selector, {
                 { "none", L.UnitFrameTextNone },
@@ -1198,14 +1282,82 @@ CreateOptions = function()
             return y + 58
         end
 
-        local function BuildDimensions(section, unit, contentTop)
+        local textStyles = {
+            { "clean", L.UnitFrameCleanText },
+            { "shadow", L.UnitFrameShadowText },
+            { "outline", L.UnitFrameOutlineText },
+        }
+
+        local function BuildStyleSelector(pane, unit, label, property, kind, inherit, y)
+            Caption(pane, label, 12, y)
+            local selector = AddButton(pane, "", "dropdown", true)
+            selector:SetHeight(28)
+            selector:SetPoint("TOPLEFT", 12, -y - 18)
+            selector:SetPoint("TOPRIGHT", -12, -y - 18)
+
+            local function Choices()
+                return kind and unitFrames.MediaChoices(kind, inherit) or textStyles
+            end
+            local function Get()
+                return unitFrames.GetOption(db, unit, property)
+            end
+            local function Refresh()
+                local value = Get()
+                for _, item in ipairs(Choices()) do
+                    if item[1] == value then
+                        selector.label:SetText(item[2])
+                        return
+                    end
+                end
+                selector.label:SetText(L.UnitFrameUnavailableMedia:format(value))
+            end
+
+            selector:SetScript("OnClick", function(self)
+                CloseFrameDropdown()
+                local selectedValue = Get()
+                local selectedIndex
+                local menuFrame = MenuUtil.CreateContextMenu(self, function(_, menu)
+                    menu:SetScrollMode(260)
+                    for index, item in ipairs(Choices()) do
+                        local value, name, texture = unpack(item)
+                        if value == selectedValue then selectedIndex = index end
+                        local row = menu:CreateRadio(name, function() return Get() == value end, function()
+                            unitFrames.SetOption(db, unit, property, value)
+                            Refresh()
+                            ApplySetting(label)
+                        end)
+                        if texture then
+                            row:AddInitializer(function(button)
+                                local swatch = button:AttachTexture()
+                                swatch:SetPoint("RIGHT", -5, 0)
+                                swatch:SetSize(54, 9)
+                                swatch:SetTexture(texture)
+                                swatch:SetVertexColor(0.22, 0.72, 0.79)
+                                local text = button.fontString
+                                return math.max(224, text and text:GetUnboundedStringWidth() + 90 or 0), 22
+                            end)
+                        end
+                    end
+                end)
+
+                ScrollMenuToCurrent(menuFrame, selectedIndex)
+            end)
+            Refresh()
+            return y + 54, Refresh
+        end
+
+        local function BuildFrameInspector(section, unit)
+            local inspectorNavWidth = initialContentWidth >= 490 and 182 or 150
+            local paneWidth = initialContentWidth - inspectorNavWidth - 20
+            local twoColumns = paneWidth >= 560
+            local columnWidth = twoColumns and (paneWidth - 10) / 2 or paneWidth
             local targets = {}
             for _, group in ipairs(unitFrames.dimensionGroups) do
                 if group.columns then
                     for _, row in ipairs(group.rows) do
                         if not row.playerOnly or unit == "player" then
                             targets[#targets + 1] = {
-                                key = row.key or "frame", label = row.label or group.title,
+                                key = row.key, label = row.label,
                                 fields = row.fields, labels = group.columns,
                             }
                         end
@@ -1216,23 +1368,20 @@ CreateOptions = function()
                         fields[#fields + 1] = row.fields[1]
                         labels[#labels + 1] = row.label
                     end
-                    targets[#targets + 1] = { key = "text", label = group.title, fields = fields, labels = labels }
+                    targets[#targets + 1] = { key = group.key, label = group.title, fields = fields, labels = labels }
                 end
             end
 
             local tabs, panes, refreshes = {}, {}, {}
             local selected = "frame"
-            local reset
             local function SizeSection()
-                local height = math.max(11 + #targets * 28, panes[selected]:GetHeight() + 6)
-                reset:SetPoint("TOPLEFT", 4, -height - 8)
-                section.contentHeight = contentTop + height + 42
+                section.contentHeight = math.max(54 + #targets * 32, panes[selected]:GetHeight() + 12)
                 if section:IsVisible() then
                     content:SetHeight(section.contentHeight)
                     UpdateScrollBar()
                 end
             end
-            function section.SelectedBar() return selected end
+            function section.SelectedElement() return selected end
             local function Select(key)
                 selected = key
                 for id, tab in pairs(tabs) do
@@ -1241,11 +1390,12 @@ CreateOptions = function()
                 end
                 for _, refresh in ipairs(refreshes) do refresh() end
                 SizeSection()
+                scroll:SetVerticalScroll(0)
                 panel.RefreshUnitFramePreview()
             end
-            section.SelectBar = Select
+            section.SelectElement = Select
 
-            local function Control(pane, field, label, y)
+            local function Control(pane, field, label, y, canAdjust)
                 local valueLabel = pane:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
                 valueLabel:SetPoint("TOPRIGHT", -12, -y)
                 Caption(pane, label, 12, y)
@@ -1295,18 +1445,23 @@ CreateOptions = function()
                     local value = auto and limit or math.min(stored, limit)
                     slider:SetMinMaxValues(field.min, limit)
                     slider:SetValue(value)
-                    slider:EnableMouse(not auto)
-                    slider:SetAlpha(auto and 0.45 or 1)
-                    decrease:SetEnabled(not auto and value > field.min)
-                    increase:SetEnabled(not auto and value < limit)
-                    decrease:SetAlpha(not auto and value > field.min and 1 or 0.45)
-                    increase:SetAlpha(not auto and value < limit and 1 or 0.45)
-                    valueLabel:SetText(auto and L.UnitFrameAutoValue:format(value) or tostring(value))
+                    local available = not canAdjust or canAdjust()
+                    local adjustable = available and not auto
+                    slider:EnableMouse(adjustable)
+                    slider:SetAlpha(adjustable and 1 or 0.45)
+                    decrease:SetEnabled(adjustable and value > field.min)
+                    increase:SetEnabled(adjustable and value < limit)
+                    decrease:SetAlpha(adjustable and value > field.min and 1 or 0.45)
+                    increase:SetAlpha(adjustable and value < limit and 1 or 0.45)
+                    local formatted = field.percent and ("%d%%"):format(value) or tostring(value)
+                    valueLabel:SetText(auto and L.UnitFrameAutoValue:format(value) or formatted)
+                    valueLabel:SetAlpha(available and 1 or 0.45)
                     if autoCheck then autoCheck.Refresh() end
                     refreshing = false
                 end
                 local function Change(value)
-                    if not refreshing and value ~= unitFrames.GetOption(db, unit, field.key) then
+                    if not refreshing and (not canAdjust or canAdjust())
+                        and value ~= unitFrames.GetOption(db, unit, field.key) then
                         unitFrames.SetOption(db, unit, field.key, value)
                         -- Updating the frame width also changes the limits of its individual bars.
                         if field.key == "width" then
@@ -1345,72 +1500,128 @@ CreateOptions = function()
                 end
                 refreshes[#refreshes + 1] = Refresh
                 table.insert(refreshFrameProperties, Refresh)
-                return y
+                Refresh()
+                return y, Refresh
             end
 
             for index, target in ipairs(targets) do
                 local key = target.key
                 local tab = AddSelectionRow(section, target.label)
-                tab:SetSize(136, 26)
-                tab.activeMark:SetHeight(20)
-                tab:SetPoint("TOPLEFT", 4, -8 - (index - 1) * 28)
+                tab:SetSize(inspectorNavWidth, 29)
+                tab.activeMark:SetHeight(23)
+                tab:SetPoint("TOPLEFT", 4, -8 - (index - 1) * 32)
                 tab:SetScript("OnClick", function() Select(key) end)
                 tabs[key] = tab
 
                 local pane = CreateFrame("Frame", nil, section)
-                pane:SetPoint("TOPLEFT", 150, -6)
+                pane:SetPoint("TOPLEFT", inspectorNavWidth + 14, -6)
                 pane:SetPoint("TOPRIGHT", -6, -6)
                 ColorTexture(pane, "BACKGROUND", colors.card)
                 panes[key] = pane
-                local y = BuildBarOptions(pane, unit, key, 12)
-                for fieldIndex, field in ipairs(target.fields) do
-                    y = Control(pane, field, target.labels[fieldIndex], y)
+                local heading = Caption(pane, target.label, 12, 11)
+                heading:SetFontObject(GameFontHighlight)
+
+                local left = CreateFrame("Frame", nil, pane)
+                left:SetPoint("TOPLEFT", 0, -36)
+                local right = CreateFrame("Frame", nil, pane)
+                if twoColumns then
+                    left:SetPoint("TOPRIGHT", pane, "TOP", -5, -36)
+                    right:SetPoint("TOPLEFT", pane, "TOP", 5, -36)
+                    right:SetPoint("TOPRIGHT", 0, -36)
+                else
+                    left:SetPoint("RIGHT")
+                    right:SetPoint("TOPLEFT", left, "BOTTOMLEFT", 0, -4)
+                    right:SetPoint("RIGHT")
+                end
+
+                local y = 0
+                local function Style(label, property, kind, inherit)
+                    local refresh
+                    y, refresh = BuildStyleSelector(left, unit, label, property, kind, inherit, y)
+                    refreshes[#refreshes + 1] = refresh
+                    table.insert(refreshFrameProperties, refresh)
                 end
                 if key == "frame" then
-                    local hint = Caption(pane, L.UnitFrameDimensionsHelp, 12, y)
-                    hint:SetPoint("RIGHT", pane, "RIGHT", -12, 0)
+                    y = BuildFrameOptions(left, unit, y)
+                    Style(L.UnitFrameBarTexture, "texture", "statusbar")
+                elseif key == "text" then
+                    Style(L.UnitFrameFont, "font", "font")
+                    Style(L.UnitFrameTextStyle, "textStyle")
+                else
+                    y = BuildBarOptions(left, unit, key, y, columnWidth)
+                    Style(L.UnitFrameTexture, key .. "Texture", "statusbar", true)
+                end
+                left:SetHeight(math.max(1, y))
+
+                local fieldsBottom = 0
+                for fieldIndex, field in ipairs(target.fields) do
+                    fieldsBottom = Control(right, field, target.labels[fieldIndex], fieldsBottom)
+                end
+                if key == "frame" then
+                    local hint = Caption(right, L.UnitFrameDimensionsHelp, 12, fieldsBottom)
+                    hint:SetPoint("RIGHT", right, "RIGHT", -12, 0)
                     hint:SetJustifyH("LEFT")
                     hint:SetTextColor(unpack(colors.muted))
-                    y = y + 31
+                    fieldsBottom = fieldsBottom + 36
+                elseif key == "health" then
+                    local check, refreshThreshold
+                    local function CriticalEnabled() return unitFrames.GetOption(db, unit, "criticalHealth") end
+                    fieldsBottom, check = AddCheck(right, fieldsBottom + 8, L.UnitFrameCriticalHealth,
+                        CriticalEnabled, function(value)
+                            unitFrames.SetOption(db, unit, "criticalHealth", value)
+                            refreshThreshold()
+                            ApplySetting(L.UnitFrameCriticalHealth)
+                        end)
+                    table.insert(refreshFrameProperties, check.Refresh)
+                    fieldsBottom, refreshThreshold = Control(right, unitFrames.criticalHealthThreshold,
+                        L.UnitFrameCriticalHealthThreshold, fieldsBottom, CriticalEnabled)
                 end
-                pane:SetHeight(y)
+                right:SetHeight(math.max(1, fieldsBottom))
+                pane:SetHeight(44 + (twoColumns and math.max(y, fieldsBottom) or y + 4 + fieldsBottom))
                 pane:SetShown(key == selected)
                 SetSelected(tab, key == selected)
             end
 
-            reset = AddButton(section, L.UnitFrameResetDimensions, "quiet")
-            reset:SetSize(174, 26)
+            local reset = AddButton(section, L.UnitFrameResetDimensions, "quiet")
+            reset:SetSize(inspectorNavWidth, 28)
+            reset:SetPoint("TOPLEFT", 4, -16 - #targets * 32)
             reset:SetScript("OnClick", function()
-                unitFrames.ResetDimensions(db, unit)
-                for _, refresh in ipairs(refreshes) do refresh(true) end
-                ApplySetting(L.UnitFrameResetDimensions)
+                local unitLabel = unit == "player" and L.UnitFramePlayer or L.UnitFrameTarget
+                StaticPopup_Show(resetDimensionsDialog, unitLabel, nil, function()
+                    unitFrames.ResetDimensions(db, unit)
+                    for _, refresh in ipairs(refreshes) do refresh(true) end
+                    ApplySetting(L.UnitFrameResetDimensions)
+                end)
             end)
             SizeSection()
         end
 
-        AddHeading(unitFramesPage, 8, L.NativeUnitFrames, L.NativeUnitFramesHelp)
-        local unitTabs, sectionTabs, unitViews = {}, {}, {}
+        local unitTabs, unitViews = {}, {}
         local RefreshSection
         local selectedUnit = db.showMinimalTargetFrame and not db.showMinimalPlayerFrame and "target" or "player"
-        local selectedSection = "properties"
         local unitKeys = { player = "showMinimalPlayerFrame", target = "showMinimalTargetFrame" }
-        local sectionTop, blizzardTop = 270, 119
-        local samples = { player = { kind = "idle", percent = 50 }, target = { kind = "npc", percent = 50 } }
+        local compactTop = 40
+        local previewHeight = math.max(62, math.min(112, height - 310))
+        local headerBottom = compactTop + 24 + previewHeight + 33
+        local samples = { player = { kind = "idle", percent = 94 }, target = { kind = "npc", percent = 94 } }
 
-        local function NewSection(top)
+        local function NewSection()
             local section = CreateFrame("Frame", nil, unitFramesPage)
-            section:SetPoint("TOPLEFT", 0, -top)
+            section:SetPoint("TOPLEFT")
             section:SetPoint("RIGHT")
             section:SetHeight(1)
             return section
         end
 
-        local pending = Caption(unitFramesPage, L.AfterCombat, 6, 92)
+        local pending = Caption(unitFramesHeader, L.AfterCombat, 6, 0)
         pending:SetTextColor(unpack(colors.accent))
         pending:SetShown(unitFrameAppearancePending == true)
         panel.unitFramesStatus = pending
 
-        local unitHeader = NewSection(blizzardTop)
+        local unitHeader = CreateFrame("Frame", nil, unitFramesHeader)
+        unitHeader:SetPoint("TOPLEFT", 0, -compactTop)
+        unitHeader:SetPoint("RIGHT")
+        unitHeader:SetHeight(headerBottom - compactTop)
         local _, compactCheck = AddCheck(unitHeader, 0, L.UseCompactFrame, function()
             return db[unitKeys[selectedUnit]]
         end, function(value)
@@ -1421,9 +1632,9 @@ CreateOptions = function()
         table.insert(refreshFrameProperties, compactCheck.Refresh)
 
         local previewCard = CreateFrame("Frame", nil, unitHeader)
-        previewCard:SetPoint("TOPLEFT", 4, -29)
+        previewCard:SetPoint("TOPLEFT", 4, -24)
         previewCard:SetPoint("RIGHT", -6, 0)
-        previewCard:SetHeight(83)
+        previewCard:SetHeight(previewHeight)
         ColorTexture(previewCard, "BACKGROUND", colors.card)
         local previewLabel = Caption(previewCard, L.UnitFramePreview, 10, 7)
         previewLabel:SetTextColor(unpack(colors.muted))
@@ -1442,23 +1653,32 @@ CreateOptions = function()
         local sampleMenus = {}
         for _, unitID in ipairs(unitFrames.units) do
             local unit = unitID
-            local menu = AddButton(unitHeader, "", nil, true)
+            local menu = AddButton(unitHeader, "", "dropdown", true)
             menu:SetSize(148, 24)
-            menu:SetPoint("TOPLEFT", 4, -119)
+            menu:SetPoint("TOPLEFT", previewCard, "BOTTOMLEFT", 0, -4)
             local options = unit == "player" and {
                 { "idle", L.UnitFrameSampleIdle }, { "cast", L.UnitFrameSampleCast },
             } or {
                 { "npc", L.UnitFrameSampleHostile }, { "mage", L.UnitFrameSampleMageOption }, { "cast", L.UnitFrameSampleCast },
             }
-            Menu(menu, options, function() return samples[unit].kind end, function(kind)
-                samples[unit].kind = kind
+            options[#options + 1] = { "critical", L.UnitFrameSampleCritical }
+            local sample = samples[unit]
+            Menu(menu, options, function() return sample.kind end, function(kind)
+                if kind == "critical" then
+                    sample.regularPercent = sample.regularPercent or sample.percent
+                    local threshold = unitFrames.GetOption(db, unit, "criticalHealthThreshold")
+                    sample.percent = math.max(1, threshold - 5)
+                elseif sample.kind == "critical" then
+                    sample.percent, sample.regularPercent = sample.regularPercent, nil
+                end
+                sample.kind = kind
                 panel.RefreshUnitFramePreview()
             end)
             sampleMenus[unit] = menu
         end
         local sampleHealth = CreateFrame("Slider", nil, unitHeader, "OptionsSliderTemplate")
         sampleHealth:SetWidth(105)
-        sampleHealth:SetPoint("TOPRIGHT", -9, -122)
+        sampleHealth:SetPoint("TOPRIGHT", previewCard, "BOTTOMRIGHT", -3, -7)
         sampleHealth:SetMinMaxValues(0, 100)
         sampleHealth:SetValueStep(1)
         sampleHealth:SetObeyStepOnDrag(true)
@@ -1480,9 +1700,7 @@ CreateOptions = function()
             button:SetScript("OnClick", function()
                 if selectedUnit == "blizzard" then return end
                 CloseFrameDropdown()
-                selectedSection = "dimensions"
-                unitViews[selectedUnit].dimensions.SelectBar(bar)
-                RefreshSection(false)
+                unitViews[selectedUnit].SelectElement(bar)
             end)
             sampleButtons[bar] = button
         end
@@ -1506,18 +1724,20 @@ CreateOptions = function()
 
         function panel.RefreshUnitFramePreview()
             if not unitViews[selectedUnit] or not unitFramesPage:IsVisible() then return end
-            local resizing = selectedSection == "dimensions"
-            local selected = resizing and unitViews[selectedUnit].dimensions.SelectedBar()
+            local selected = unitViews[selectedUnit].SelectedElement()
             local sample = samples[selectedUnit]
             local sampleOnly = unitFrames.BuildPreview(preview, selectedUnit, db, selected, sample)
             for unit, menu in pairs(sampleMenus) do menu:SetShown(unit == selectedUnit) end
-            local showHealth = preview.health:IsShown() and unitFrames.GetOption(db, selectedUnit, "colorMode") == "health"
+            local showHealth = preview.health:IsShown() and (sample.kind == "critical" or selected == "health"
+                or unitFrames.GetOption(db, selectedUnit, "colorMode") == "health"
+                or unitFrames.GetOption(db, selectedUnit, "criticalHealth"))
             sampleHealth:SetShown(showHealth)
             sampleHealthLabel:SetShown(showHealth)
             if showHealth then
                 refreshingSample = true
                 sampleHealth:SetValue(sample.percent)
-                sampleHealthLabel:SetText(L.UnitFrameSampleHealth:format(sample.percent))
+                local healthFormat = previewCard:GetWidth() < 410 and "%d%%" or L.UnitFrameSampleHealth
+                sampleHealthLabel:SetText(healthFormat:format(sample.percent))
                 refreshingSample = false
             end
             for key, button in pairs(sampleButtons) do
@@ -1526,16 +1746,17 @@ CreateOptions = function()
                 button:SetAllPoints(region)
                 button:SetShown(region:IsShown())
             end
-            local availableWidth = math.max(64, unitFramesPage:GetWidth() - 30)
+            local availableWidth = math.max(64, previewCard:GetWidth() - 18)
             local width, height = preview:GetWidth(), preview:GetHeight()
-            preview:SetScale(math.min(1, availableWidth / width, 57 / height))
+            preview:SetScale(math.min(1, availableWidth / width, (previewHeight - 26) / height))
             local bar = selected and selected ~= "frame" and selected ~= "text" and preview[selected]
             previewOutline:SetShown(bar and bar:IsShown() or false)
             if previewOutline:IsShown() then
                 previewOutline:ClearAllPoints()
-                previewOutline:SetAllPoints(bar)
+                previewOutline:SetPoint("TOPLEFT", bar, "TOPLEFT", -2, 2)
+                previewOutline:SetPoint("BOTTOMRIGHT", bar, "BOTTOMRIGHT", 2, -2)
             end
-            if resizing then
+            if bar or selected == "frame" then
                 local measured = bar or preview
                 local format = sampleOnly and L.UnitFramePreviewHidden or L.UnitFramePreviewDimensions
                 previewLabel:SetText(format:format(math.floor(measured:GetWidth() + 0.5),
@@ -1546,17 +1767,16 @@ CreateOptions = function()
             place:SetEnabled(unitFrames.IsActive(selectedUnit))
             place:SetAlpha(unitFrames.IsActive(selectedUnit) and 1 or 0.42)
         end
-        unitFramesPage:HookScript("OnSizeChanged", panel.RefreshUnitFramePreview)
+        previewCard:HookScript("OnSizeChanged", panel.RefreshUnitFramePreview)
 
         for _, unit in ipairs(unitFrames.units) do
-            local properties = NewSection(sectionTop + 34)
-            local dimensions = NewSection(sectionTop + 34)
-            properties.contentHeight = sectionTop + 42 + BuildProperties(properties, unit)
-            BuildDimensions(dimensions, unit, sectionTop + 42)
-            unitViews[unit] = { properties = properties, dimensions = dimensions }
+            local inspector = NewSection()
+            inspector:Hide()
+            BuildFrameInspector(inspector, unit)
+            unitViews[unit] = inspector
         end
 
-        local blizzard = NewSection(blizzardTop)
+        local blizzard = NewSection()
         local y = AddHeading(blizzard, 0, L.BlizzardUnitFrames, L.BlizzardUnitFramesHelp)
         for _, entry in ipairs({ { L.HideNativePlayerFrame, "hideNativePlayerFrame" },
             { L.HideNativeTargetFrame, "hideNativeTargetFrame" } }) do
@@ -1568,23 +1788,26 @@ CreateOptions = function()
             end)
             table.insert(refreshFrameProperties, check.Refresh)
         end
-        blizzard.contentHeight = blizzardTop + y + 16
+        blizzard.contentHeight = y + 16
+
+        local function SizeHeader()
+            local bottom = selectedUnit == "blizzard" and compactTop or headerBottom
+            pending:ClearAllPoints()
+            pending:SetPoint("TOPLEFT", 6, -bottom - 4)
+            pending:SetPoint("RIGHT", -6, 0)
+            pending:SetJustifyH("LEFT")
+            unitFramesHeader:SetHeight(bottom + (pending:IsShown() and 20 or 0))
+        end
+        panel.SizeUnitFramesHeader = SizeHeader
 
         RefreshSection = function(resetScroll)
             local showCompact = selectedUnit ~= "blizzard"
+            SizeHeader()
             for id, button in pairs(unitTabs) do SetSelected(button, id == selectedUnit) end
-            for id, button in pairs(sectionTabs) do
-                button:SetShown(showCompact)
-                SetSelected(button, id == selectedSection)
-            end
-            for id, sections in pairs(unitViews) do
-                for key, section in pairs(sections) do
-                    section:SetShown(id == selectedUnit and key == selectedSection)
-                end
-            end
+            for id, section in pairs(unitViews) do section:SetShown(id == selectedUnit) end
             unitHeader:SetShown(showCompact)
             blizzard:SetShown(not showCompact)
-            local current = showCompact and unitViews[selectedUnit][selectedSection] or blizzard
+            local current = showCompact and unitViews[selectedUnit] or blizzard
             unitFramesPage.contentHeight = current.contentHeight
             content:SetHeight(current.contentHeight)
             compactCheck.Refresh()
@@ -1595,7 +1818,7 @@ CreateOptions = function()
         end
 
         local function AddFrameTab(tabs, id, label, size, x, top, selectTab)
-            local tab = AddSelectionRow(unitFramesPage, label)
+            local tab = AddSelectionRow(unitFramesHeader, label)
             local unit = id == "player" or id == "target"
             tab:SetSize(size, unit and 37 or 30)
             tab:SetPoint("TOPLEFT", x, -top)
@@ -1616,14 +1839,15 @@ CreateOptions = function()
         end
 
         local function SelectUnit(id) selectedUnit = id end
-        local function SelectSection(id) selectedSection = id end
-        AddFrameTab(unitTabs, "player", L.UnitFramePlayer, 94, 4, 51, SelectUnit)
-        AddFrameTab(unitTabs, "target", L.UnitFrameTarget, 94, 102, 51, SelectUnit)
-        AddFrameTab(unitTabs, "blizzard", L.UnitFrameBlizzardTab, 94, 200, 51, SelectUnit)
-        AddFrameTab(sectionTabs, "properties", L.UnitFrameOptions, 108, 4, sectionTop, SelectSection)
-        AddFrameTab(sectionTabs, "dimensions", L.UnitFrameDimensions, 108, 116, sectionTop, SelectSection)
+        local unitTabWidth = math.min(94, math.floor((initialContentWidth - 16) / 3))
+        AddFrameTab(unitTabs, "player", L.UnitFramePlayer, unitTabWidth, 4, 0, SelectUnit)
+        AddFrameTab(unitTabs, "target", L.UnitFrameTarget, unitTabWidth, unitTabWidth + 8, 0, SelectUnit)
+        AddFrameTab(unitTabs, "blizzard", L.UnitFrameBlizzardTab, unitTabWidth, 2 * unitTabWidth + 12, 0, SelectUnit)
         unitFramesPage:HookScript("OnShow", function() RefreshSection(false) end)
-        unitFramesPage:HookScript("OnHide", CloseFrameDropdown)
+        unitFramesPage:HookScript("OnHide", function()
+            CloseFrameDropdown()
+            StaticPopup_Hide(resetDimensionsDialog)
+        end)
     end
 
     BuildFrameSettings()
@@ -1826,14 +2050,10 @@ CreateOptions = function()
     policyLabel:SetPoint("TOPLEFT", editorInset, -64)
     policyLabel:SetText(L.Visibility)
     policyLabel:SetTextColor(unpack(colors.muted))
-    local policyButton = AddButton(groupEditor, "", nil, true)
+    local policyButton = AddButton(groupEditor, "", "dropdown", true)
     policyButton:SetSize(176, 28)
     policyButton.label:SetTextColor(unpack(colors.accent))
     policyButton:SetPoint("TOPLEFT", editorInset, -79)
-    local policyArrow = policyButton:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    policyArrow:SetPoint("RIGHT", -9, 0)
-    policyArrow:SetText("v")
-    policyArrow:SetTextColor(unpack(colors.accent))
     local policyDropdown = CreateFrame("Frame", nil, groupEditor, "UIDropDownMenuTemplate")
     policyDropdown:Hide()
     UIDropDownMenu_Initialize(policyDropdown, function()
@@ -2034,92 +2254,288 @@ CreateOptions = function()
         selectedGroupID = CreateGroup()
         RefreshGroupUI()
     end)
-    local profilePage = settingsPanes.profiles
-    y = AddHeading(profilePage, 8, L.Profiles, L.ProfilesHelp)
-    local sourceCharacter
-    local profileMenu = CreateFrame("Frame", nil, profilePage, "UIDropDownMenuTemplate")
-    profileMenu:Hide()
-    local chooseProfile = AddButton(profilePage, L.ChooseCharacter, nil, true)
-    chooseProfile:SetSize(230, 30)
-    chooseProfile:SetPoint("TOPLEFT", 4, -y)
+    local function BuildProfileSettings(profilePage)
+        local y = AddHeading(profilePage, 8, L.Profiles, L.ProfilesHelp)
+        local selectedProfile, sourceCharacter
+        local actionWidth = math.min(146, math.floor((initialContentWidth - 18) / 3))
 
-    local copyButton = AddButton(profilePage, L.CopySettings, "primary")
-    copyButton:SetSize(170, 28)
-    copyButton:SetPoint("TOPLEFT", chooseProfile, "BOTTOMLEFT", 0, -12)
-    local profileStatus = profilePage:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    profileStatus:SetPoint("TOPLEFT", copyButton, "BOTTOMLEFT", 0, -10)
-    profileStatus:SetPoint("RIGHT", profilePage, "RIGHT", -4, 0)
-    profileStatus:SetJustifyH("LEFT")
-    profileStatus:SetTextColor(unpack(colors.muted))
-    profilePage.contentHeight = y + 128
+        local nameLabel = profilePage:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        nameLabel:SetPoint("TOPLEFT", 4, -y)
+        nameLabel:SetText(L.ProfileName)
+        local nameInput = CreateFrame("EditBox", nil, profilePage, "InputBoxTemplate")
+        nameInput:SetAutoFocus(false)
+        nameInput:SetHeight(28)
+        nameInput:SetMaxLetters(96)
+        nameInput:SetPoint("TOPLEFT", 8, -y - 18)
+        nameInput:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+        local createButton = AddButton(profilePage, L.CreateProfile, "primary")
+        createButton:SetSize(actionWidth, 28)
+        createButton:SetPoint("TOPRIGHT", -4, -y - 18)
+        nameInput:SetPoint("RIGHT", createButton, "LEFT", -12, 0)
 
-    local function AvailableProfiles()
-        local available = {}
-        for character, saved in pairs(HUDTunerCharacterProfiles or {}) do
-            if character ~= profileKey and type(character) == "string" and type(saved) == "table" then
-                available[#available + 1] = character
+        y = y + 58
+        local chooseNamed = AddButton(profilePage, L.ChooseProfile, "dropdown", true)
+        chooseNamed:SetHeight(30)
+        chooseNamed:SetPoint("TOPLEFT", 4, -y)
+        local applyButton = AddButton(profilePage, L.ApplyProfile, "primary")
+        applyButton:SetSize(actionWidth, 30)
+        applyButton:SetPoint("TOPRIGHT", -4, -y)
+        chooseNamed:SetPoint("RIGHT", applyButton, "LEFT", -8, 0)
+
+        local updateButton = AddButton(profilePage, L.UpdateProfile)
+        updateButton:SetSize(actionWidth, 28)
+        updateButton:SetPoint("TOPLEFT", chooseNamed, "BOTTOMLEFT", 0, -8)
+        local renameButton = AddButton(profilePage, L.RenameProfile)
+        renameButton:SetSize(actionWidth, 28)
+        renameButton:SetPoint("LEFT", updateButton, "RIGHT", 8, 0)
+        local profileChange = profilePage:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        profileChange:SetPoint("TOPLEFT", updateButton, "BOTTOMLEFT", 0, -8)
+        profileChange:SetPoint("RIGHT", profilePage, "RIGHT", -4, 0)
+        profileChange:SetJustifyH("LEFT")
+        profileChange:SetTextColor(unpack(colors.accent))
+
+        y = y + 99
+        local transferLabel = profilePage:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+        transferLabel:SetPoint("TOPLEFT", 4, -y)
+        transferLabel:SetText(L.ProfileTransfer)
+        local transfer = CreateFrame("ScrollFrame", nil, profilePage, "InputScrollFrameTemplate")
+        transfer:SetPoint("TOPLEFT", 9, -y - 26)
+        transfer:SetPoint("RIGHT", -26, 0)
+        transfer:SetHeight(86)
+        transfer.hideCharCount = true
+        InputScrollFrame_OnLoad(transfer)
+        local codeBox = transfer.EditBox
+        codeBox:SetAutoFocus(false)
+        codeBox:SetMaxLetters(profileCodec.maxLength + 1)
+        codeBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+
+        y = y + 124
+        local importButton = AddButton(profilePage, L.ImportProfile, "primary")
+        importButton:SetSize(actionWidth, 28)
+        importButton:SetPoint("TOPLEFT", 4, -y)
+        local exportButton = AddButton(profilePage, L.ExportProfile)
+        exportButton:SetSize(actionWidth, 28)
+        exportButton:SetPoint("LEFT", importButton, "RIGHT", 8, 0)
+        local status = profilePage:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        status:SetPoint("TOPLEFT", 4, -y - 38)
+        status:SetPoint("RIGHT", profilePage, "RIGHT", -4, 0)
+        status:SetJustifyH("LEFT")
+        status:SetTextColor(unpack(colors.muted))
+        status:SetText(L.ProfileTransferHelp)
+
+        y = y + 86
+        y = AddHeading(profilePage, y, L.CopyCharacterHeading, L.CopyReplacesSettings)
+        local chooseCharacter = AddButton(profilePage, L.ChooseCharacter, "dropdown", true)
+        chooseCharacter:SetHeight(30)
+        chooseCharacter:SetPoint("TOPLEFT", 4, -y)
+        local copyButton = AddButton(profilePage, L.CopySettings, "primary")
+        copyButton:SetSize(actionWidth, 30)
+        copyButton:SetPoint("TOPRIGHT", -4, -y)
+        chooseCharacter:SetPoint("RIGHT", copyButton, "LEFT", -8, 0)
+        profilePage.contentHeight = y + 46
+
+        local function Available(store, excluded)
+            local entries = {}
+            for name, settings in pairs(store) do
+                if name ~= excluded and profileCodec.CleanName(name) and type(settings) == "table" then
+                    entries[#entries + 1] = name
+                end
+            end
+            table.sort(entries)
+            return entries
+        end
+
+        local function SetAvailable(button, available)
+            button:SetEnabled(available)
+            button:SetAlpha(available and 1 or 0.42)
+        end
+
+        local function Refresh()
+            local named = HUDTunerNamedProfiles
+            local characters = HUDTunerCharacterProfiles
+            local inCombat = InCombatLockdown()
+            local hasProfiles = #Available(named) > 0
+            local hasCharacters = #Available(characters, profileKey) > 0
+            if selectedProfile and type(named[selectedProfile]) ~= "table" then selectedProfile = nil end
+            if sourceCharacter and type(characters[sourceCharacter]) ~= "table" then sourceCharacter = nil end
+            chooseNamed.label:SetText(selectedProfile or (hasProfiles and L.ChooseProfile or L.NoNamedProfiles))
+            chooseCharacter.label:SetText(sourceCharacter or (hasCharacters and L.ChooseCharacter or L.NoSavedCharacters))
+            SetAvailable(chooseNamed, hasProfiles)
+            SetAvailable(chooseCharacter, hasCharacters)
+            SetAvailable(applyButton, selectedProfile ~= nil and not inCombat)
+            SetAvailable(updateButton, selectedProfile ~= nil)
+            SetAvailable(renameButton, selectedProfile ~= nil)
+            SetAvailable(copyButton, sourceCharacter ~= nil and not inCombat)
+            if inCombat then
+                status:SetText(L.CopyAfterCombat)
+            elseif status:GetText() == L.CopyAfterCombat then
+                status:SetText(L.ProfileTransferHelp)
             end
         end
-        table.sort(available)
-        return available
-    end
 
-    local function RefreshProfileControls(message)
-        local available = AvailableProfiles()
-        if sourceCharacter and not (HUDTunerCharacterProfiles and HUDTunerCharacterProfiles[sourceCharacter]) then
-            sourceCharacter = nil
-        end
-        local canChoose = #available > 0
-        local inCombat = InCombatLockdown() and true or false
-        local canCopy = sourceCharacter ~= nil and not inCombat
-        chooseProfile.label:SetText(sourceCharacter or L.ChooseCharacter)
-        chooseProfile.label:SetWordWrap(false)
-        chooseProfile:SetEnabled(canChoose)
-        chooseProfile:SetAlpha(canChoose and 1 or 0.42)
-        copyButton:SetEnabled(canCopy)
-        copyButton:SetAlpha(canCopy and 1 or 0.42)
-        profileStatus:SetText(message or (not canChoose and L.NoSavedCharacters)
-            or (inCombat and L.CopyAfterCombat) or L.CopyReplacesSettings)
-    end
-    panel.RefreshProfileControls = RefreshProfileControls
-    profilePage:SetScript("OnShow", function() RefreshProfileControls() end)
-    profilePage:SetScript("OnHide", function()
-        if UIDROPDOWNMENU_OPEN_MENU == profileMenu then CloseDropDownMenus() end
-    end)
-    UIDropDownMenu_Initialize(profileMenu, function()
-        for _, character in ipairs(AvailableProfiles()) do
-            local source = character
-            CreateMenuItem(source, source == sourceCharacter, function()
-                sourceCharacter = source
-                RefreshProfileControls()
+        local function Choose(button, entries, current, onSelect)
+            local selectedIndex
+            local menuFrame = MenuUtil.CreateContextMenu(button, function(_, menu)
+                menu:SetScrollMode(260)
+                for index, value in ipairs(entries) do
+                    if value == current then selectedIndex = index end
+                    menu:CreateRadio(value, function() return value == current end, function()
+                        onSelect(value)
+                        Refresh()
+                    end)
+                end
             end)
+            ScrollMenuToCurrent(menuFrame, selectedIndex)
         end
-    end)
-    chooseProfile:SetScript("OnClick", function(self)
-        ToggleDropDownMenu(1, nil, profileMenu, self, 0, 0)
-    end)
-    copyButton:SetScript("OnClick", function()
-        local source = sourceCharacter and HUDTunerCharacterProfiles[sourceCharacter]
-        if not source or InCombatLockdown() then return end
 
-        CopyProfile(source, db)
-        InitializeGroups()
-        SetGroupUndo()
-        selectedGroupID = nil
-
-        PositionMinimapButton()
-        UpdateMinimapButton()
-        ApplyNativeUnitFrameOptions()
-        ApplyQuestTrackerVisibility()
-        if performance then
-            performance:SetScale(db.performanceScale)
-            PositionPerformance()
-            UpdatePerformance()
+        local function SaveNamed(name, settings, message)
+            if not name then status:SetText(L.ProfileInvalidName); return end
+            if HUDTunerNamedProfiles[name] then status:SetText(L.ProfileDuplicateName); return end
+            HUDTunerNamedProfiles[name] = CopyProfile(settings, {})
+            selectedProfile = name
+            profileChange:SetText("")
+            nameInput:SetText("")
+            nameInput:ClearFocus()
+            codeBox:ClearFocus()
+            Refresh()
+            status:SetText(message:format(name))
         end
-        RefreshAll()
-        SaveCharacterProfile()
-        RefreshProfileControls(L.SettingsCopied:format(sourceCharacter))
-    end)
+
+        local function Apply(source, message)
+            if not source or InCombatLockdown() then return end
+            CopyProfile(source, db)
+            SetGroupUndo()
+            selectedGroupID = nil
+            PositionMinimapButton()
+            UpdateMinimapButton()
+            ApplyNativeUnitFrameOptions()
+            ApplyQuestTrackerVisibility()
+            if performance then
+                performance:SetScale(db.performanceScale)
+                PositionPerformance()
+                UpdatePerformance()
+            end
+            RefreshAll()
+            SaveCharacterProfile()
+            status:SetText(message)
+        end
+
+        createButton:SetScript("OnClick", function()
+            SaveNamed(profileCodec.CleanName(nameInput:GetText()), db, L.ProfileCreated)
+        end)
+        nameInput:SetScript("OnEnterPressed", function()
+            createButton:GetScript("OnClick")()
+        end)
+        chooseNamed:SetScript("OnClick", function(self)
+            Choose(self, Available(HUDTunerNamedProfiles), selectedProfile, function(name)
+                selectedProfile = name
+                profileChange:SetText("")
+            end)
+        end)
+        applyButton:SetScript("OnClick", function()
+            if selectedProfile then
+                Apply(HUDTunerNamedProfiles[selectedProfile], L.ProfileApplied:format(selectedProfile))
+            end
+        end)
+        local updateDialog = "HUDTUNER_UPDATE_PROFILE"
+        local renameDialog = "HUDTUNER_RENAME_PROFILE"
+        StaticPopupDialogs[updateDialog] = {
+            text = L.ProfileConfirmUpdate,
+            button1 = L.UpdateProfile,
+            button2 = CANCEL,
+            timeout = 0,
+            whileDead = true,
+            hideOnEscape = true,
+            OnAccept = function(_, name)
+                if type(HUDTunerNamedProfiles[name]) ~= "table" then return end
+                HUDTunerNamedProfiles[name] = CopyProfile(db, {})
+                profileChange:SetText(L.ProfileUpdated:format(name))
+            end,
+        }
+        StaticPopupDialogs[renameDialog] = {
+            text = L.ProfileRenamePrompt,
+            button1 = L.RenameProfile,
+            button2 = CANCEL,
+            timeout = 0,
+            whileDead = true,
+            hideOnEscape = true,
+            hasEditBox = true,
+            EditBoxOnEnterPressed = function(input) input:GetParent():GetButton1():Click() end,
+            EditBoxOnEscapePressed = function() StaticPopup_Hide(renameDialog) end,
+            OnShow = function(dialog, name)
+                local input = dialog:GetEditBox()
+                input:SetMaxLetters(96)
+                input:SetText(name)
+                input:HighlightText()
+                input:SetFocus()
+            end,
+            OnAccept = function(dialog, oldName)
+                local settings = HUDTunerNamedProfiles[oldName]
+                if type(settings) ~= "table" then return end
+                local name = profileCodec.CleanName(dialog:GetEditBox():GetText())
+                if name == oldName then return end
+                local message = not name and L.ProfileInvalidName
+                    or (HUDTunerNamedProfiles[name] and L.ProfileNameTaken)
+                if message then
+                    dialog:GetTextFontString():SetText(message)
+                    dialog:GetEditBox():SetFocus()
+                    return true
+                end
+
+                HUDTunerNamedProfiles[name] = settings
+                HUDTunerNamedProfiles[oldName] = nil
+                if selectedProfile == oldName then selectedProfile = name end
+                Refresh()
+                profileChange:SetText(L.ProfileRenamed:format(oldName, name))
+            end,
+        }
+        updateButton:SetScript("OnClick", function()
+            if not selectedProfile then return end
+            StaticPopup_Hide(renameDialog)
+            StaticPopup_Show(updateDialog, selectedProfile, nil, selectedProfile)
+        end)
+        renameButton:SetScript("OnClick", function()
+            if not selectedProfile then return end
+            StaticPopup_Hide(updateDialog)
+            StaticPopup_Show(renameDialog, selectedProfile, nil, selectedProfile)
+        end)
+        exportButton:SetScript("OnClick", function()
+            local source = selectedProfile and HUDTunerNamedProfiles[selectedProfile] or db
+            local name = selectedProfile or profileCodec.CleanName(nameInput:GetText()) or L.ProfileCurrentName
+            local code = profileCodec.Encode(name, CopyProfile(source, {}))
+            if not code then status:SetText(L.ProfileExportFailed); return end
+            codeBox:SetText(code)
+            codeBox:SetFocus()
+            codeBox:HighlightText()
+            status:SetText(L.ProfileExportReady)
+        end)
+        importButton:SetScript("OnClick", function()
+            local name, settings = profileCodec.Decode(codeBox:GetText())
+            if not settings then status:SetText(L.ProfileInvalidCode); return end
+            local typed = nameInput:GetText()
+            if typed:find("%S") then name = profileCodec.CleanName(typed) end
+            SaveNamed(name, settings, L.ProfileImported)
+        end)
+        chooseCharacter:SetScript("OnClick", function(self)
+            Choose(self, Available(HUDTunerCharacterProfiles, profileKey), sourceCharacter,
+                function(name) sourceCharacter = name end)
+        end)
+        copyButton:SetScript("OnClick", function()
+            if sourceCharacter then
+                Apply(HUDTunerCharacterProfiles[sourceCharacter], L.SettingsCopied:format(sourceCharacter))
+            end
+        end)
+        profilePage:SetScript("OnShow", Refresh)
+        profilePage:SetScript("OnHide", function()
+            nameInput:ClearFocus()
+            codeBox:ClearFocus()
+            StaticPopup_Hide(updateDialog)
+            StaticPopup_Hide(renameDialog)
+        end)
+        return Refresh
+    end
+    local RefreshProfileControls = BuildProfileSettings(settingsPanes.profiles)
+    panel.RefreshProfileControls = RefreshProfileControls
 
     RefreshAll = function()
         enabled:SetChecked(db.enabled)
@@ -2147,33 +2563,9 @@ controller:RegisterEvent("PLAYER_REGEN_ENABLED")
 controller:SetScript("OnEvent", function(_, event, loaded)
     if event == "ADDON_LOADED" and loaded == addonName then
         if type(HUDTunerCharacterProfiles) ~= "table" then HUDTunerCharacterProfiles = {} end
-        ForeverHoverBarsDB = ForeverHoverBarsDB or {}
-        db = ForeverHoverBarsDB
-        if type(db.hideBlizzardQuestTracker) ~= "boolean" then
-            db.hideBlizzardQuestTracker = false
-        end
-        if db.enabled == nil then db.enabled = true end
-        if type(db.showMinimapButton) ~= "boolean" then db.showMinimapButton = true end
-        if type(db.minimapButtonAngle) ~= "number" or db.minimapButtonAngle ~= db.minimapButtonAngle
-            or math.abs(db.minimapButtonAngle) == math.huge then
-            db.minimapButtonAngle = 225
-        end
-
-        if type(db.showPerformance) ~= "boolean" then db.showPerformance = true end
-        for _, key in ipairs(performanceMetrics) do
-            if type(db[key]) ~= "boolean" then db[key] = true end
-        end
-        local scale = db.performanceScale
-        if type(scale) ~= "number" or scale ~= scale or scale < 0.75 or scale > 1.5 then
-            db.performanceScale = 1
-        end
-        for _, key in ipairs({ "performanceX", "performanceY" }) do
-            local value = db[key]
-            if type(value) ~= "number" or value ~= value or math.abs(value) == math.huge then
-                db[key] = nil
-            end
-        end
-        InitializeGroups()
+        if type(HUDTunerNamedProfiles) ~= "table" then HUDTunerNamedProfiles = {} end
+        if type(ForeverHoverBarsDB) ~= "table" then ForeverHoverBarsDB = {} end
+        db = NormalizeProfile(ForeverHoverBarsDB)
         for key, value in pairs(hoverValues) do db[key] = value end
         CreateMinimapButton()
     end

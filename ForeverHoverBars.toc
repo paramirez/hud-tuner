@@ -3,11 +3,12 @@
 ## Notes: Action bar visibility, unit frames, FPS/latency, and objective tracker controls. /foreverhud
 ## Notes-esES: Visibilidad de barras, marcos, FPS/latencia y control del rastreador. /foreverhud
 ## Notes-esMX: Visibilidad de barras, marcos, FPS/latencia y control del rastreador. /foreverhud
-## Version: 3.1.1
-## SavedVariables: HUDTunerCharacterProfiles
+## Version: 3.2.0
+## SavedVariables: HUDTunerCharacterProfiles, HUDTunerNamedProfiles
 ## SavedVariablesPerCharacter: ForeverHoverBarsDB
 
 Localization.lua
+Profiles.lua
 UnitFrameTimers.lua
 UnitFrames.lua
 ForeverHoverBars.lua
